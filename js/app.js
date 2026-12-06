@@ -39,7 +39,7 @@ function parseCsv(text) {
   return rows.filter((r) => r.some((x) => x.trim() !== ''));
 }
 async function fetchOk(url) {
-  const r = await fetch(url);
+  const r = await fetch(url, { cache: 'no-cache' }); // revalidate so a stale cached 404 is never reused
   if (!r.ok) throw new Error(`${url}: HTTP ${r.status}`);
   return r;
 }
@@ -327,13 +327,17 @@ $('exportBin').addEventListener('click', async (ev) => {
     showStatus('Loading key and resources…');
     const keys = await getKeys();
     editorRes ||= await loadEditorResources();
-    const binCache = new Map(), tplCache = new Map();
+    const binCache = new Map(), tplCache = new Map(), tplWhy = new Map();
     const bin = async (url) => { if (!binCache.has(url)) binCache.set(url, fetchOk(url).then((r) => r.arrayBuffer())); return binCache.get(url); };
     const template = async (ai) => {
       if (tplCache.has(ai)) return tplCache.get(ai);
       const base = ai.replace(/\s+/g, ''), alt = ai.replace(/[^A-Za-z0-9]/g, '');
-      let tpl = null;
-      for (const n of new Set([base, alt])) { try { tpl = await (await fetchOk(`${CONFIG.templateDir}${n}.json`)).json(); break; } catch { /* try next */ } }
+      let tpl = null; const why = [];
+      for (const n of new Set([base, alt])) {
+        const url = `${CONFIG.templateDir}${n}.json`;
+        try { tpl = await (await fetchOk(url)).json(); break; } catch (e) { why.push(`${url} -> ${e.message}`); }
+      }
+      if (!tpl) tplWhy.set(ai, why.join('; '));
       tplCache.set(ai, tpl); return tpl;
     };
 
@@ -348,7 +352,7 @@ $('exportBin').addEventListener('click', async (ev) => {
         if (s.ai) {
           const tpl = await template(s.ai);
           if (tpl) amiibo.applyTemplate(tpl);
-          else log.push({ cls: 'note', text: `${who}: no template file for "${s.ai}" in ${CONFIG.templateDir}; CPU behaviour left as in the base file.` });
+          else log.push({ cls: 'note', text: `${who}: template for "${s.ai}" could not be loaded (${tplWhy.get(s.ai)}); CPU behaviour left as in the base file.` });
         }
         amiibo.setCharacter(CONFIG.characterNames[s.fighter] || s.fighter);
         amiibo.setNickname(s.nickname);
